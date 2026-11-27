@@ -1,7 +1,8 @@
 <p align="center"><img src="frontend/public/unipark-logo.png" alt="UniPark" width="320"></p>
 
 # UniPark · Cancela Inteligente com ESP32
-PROJETO REALIZADO NA FACULDADE NA DISCIPLINA DE SISTEMAS EMBARCADOS
+PROJETO REALIZADO DA FACULDADE DA DISCIPLINA DE SISTEMAS EMBARCADOS 
+
 Cancela automática para simular a entrada de veículos em um estacionamento. Um carrinho Hot Wheels é
 detectado por um sensor infravermelho, o ESP32 abre a cancela (servo SG90 + palito), confere se a passagem está
 livre e fecha confirmando a posição por um fim de curso. O painel web **UniPark** (React + Tailwind) é servido **pelo próprio ESP32**, via Wi-Fi, sem internet.
