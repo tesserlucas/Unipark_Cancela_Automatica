@@ -16,6 +16,7 @@ static GateConfig fastCfg(uint16_t cap = 5) {
 struct Sim {
   GateController g;
   explicit Sim(uint16_t cap = 5) : g(fastCfg(cap)) {}
+  explicit Sim(const GateConfig& cfg) : g(cfg) {}
   GateInputs in;
   uint32_t t = 1000;
   void init(bool limit) {
@@ -228,17 +229,19 @@ void test_entrada_automatica_conta_vaga_na_passagem() {
   delete s;
 }
 
-void test_lotado_nega_entrada_e_mantem_fechada() {
+void test_lotado_permite_entrada_automatica_e_conta_excedente() {
   Sim* s = openGate(1);
   s->pass();                                        // 1/1
   s->run(400); s->limit(true); s->run(400);         // fecha
   TEST_ASSERT_EQUAL(GateState::FECHADA, s->st());
   s->car(true); s->run(100);
-  TEST_ASSERT_EQUAL(GateState::FECHADA, s->st());
-  TEST_ASSERT_EQUAL_UINT32(1, s->g.metrics().deniedFull);
-  s->run(1000);                                     // mesmo carro parado: nao repete a negativa
-  TEST_ASSERT_EQUAL_UINT32(1, s->g.metrics().deniedFull);
-  TEST_ASSERT_EQUAL(409, s->g.requestReleaseEntry().http);
+  TEST_ASSERT_EQUAL(GateState::ABERTA, s->st());
+  TEST_ASSERT_EQUAL(Auth::ENTRADA, s->g.auth());
+  TEST_ASSERT_EQUAL_UINT16(1, s->g.occupied());
+  s->limit(false); s->pass();
+  TEST_ASSERT_EQUAL_UINT16(2, s->g.occupied());
+  TEST_ASSERT_EQUAL_UINT32(2, s->g.metrics().entries);
+  TEST_ASSERT_EQUAL_UINT32(0, s->g.metrics().deniedFull);
   delete s;
 }
 
@@ -246,11 +249,18 @@ void test_operador_libera_saida_e_decrementa() {
   Sim* s = mk(); s->g.requestMode(GateMode::MANUAL);
   TEST_ASSERT_EQUAL(409, s->g.requestReleaseExit().http);   // vazio
   TEST_ASSERT_TRUE(s->g.requestSetOccupied(2).ok);
-  TEST_ASSERT_EQUAL(400, s->g.requestSetOccupied(6).http);
   TEST_ASSERT_TRUE(s->g.requestReleaseExit().ok);
+  TEST_ASSERT_EQUAL_UINT16(1, s->g.occupied());     // conta no comando, antes da passagem
+  TEST_ASSERT_TRUE(s->g.status().authCounted);
+  TEST_ASSERT_EQUAL_UINT32(1, s->g.metrics().exits);
   s->limit(false); s->run(110);
   TEST_ASSERT_EQUAL(GateState::ABERTA, s->st());
   TEST_ASSERT_EQUAL(409, s->g.requestReleaseExit().http);   // ja ha autorizacao
+  TEST_ASSERT_EQUAL_UINT16(1, s->g.occupied());     // comando repetido nao desconta de novo
+  s->pass();
+  TEST_ASSERT_EQUAL_UINT16(1, s->g.occupied());
+  TEST_ASSERT_EQUAL_UINT32(1, s->g.metrics().exits);
+  TEST_ASSERT_FALSE(s->g.status().authCounted);
   s->pass();
   TEST_ASSERT_EQUAL_UINT16(1, s->g.occupied());
   TEST_ASSERT_EQUAL_UINT32(1, s->g.metrics().exits);
@@ -260,20 +270,89 @@ void test_operador_libera_saida_e_decrementa() {
 void test_operador_libera_entrada_em_modo_manual() {
   Sim* s = mk(); s->g.requestMode(GateMode::MANUAL);
   TEST_ASSERT_TRUE(s->g.requestReleaseEntry().ok);
+  TEST_ASSERT_EQUAL_UINT16(1, s->g.occupied());
+  TEST_ASSERT_TRUE(s->g.status().authCounted);
+  TEST_ASSERT_EQUAL_UINT32(1, s->g.metrics().entries);
+  TEST_ASSERT_EQUAL(409, s->g.requestReleaseEntry().http);
+  TEST_ASSERT_EQUAL_UINT16(1, s->g.occupied());
   s->limit(false); s->run(110);
   s->pass();
   TEST_ASSERT_EQUAL_UINT16(1, s->g.occupied());
+  TEST_ASSERT_EQUAL_UINT32(1, s->g.metrics().entries);
+  TEST_ASSERT_FALSE(s->g.status().authCounted);
   delete s;
 }
 
-void test_autorizacao_expira_se_ninguem_passa() {
+void test_contagem_do_operador_persiste_ao_fechar_sem_passagem() {
   Sim* s = mk(); s->g.requestMode(GateMode::MANUAL);
   s->g.requestReleaseEntry(); s->limit(false); s->run(110);
   TEST_ASSERT_TRUE(s->g.requestClose().ok);         // operador desiste
   s->run(160); s->limit(true); s->run(5);
   TEST_ASSERT_EQUAL(GateState::FECHADA, s->st());
   TEST_ASSERT_EQUAL(Auth::NENHUMA, s->g.auth());
+  TEST_ASSERT_EQUAL_UINT16(1, s->g.occupied());
+  TEST_ASSERT_FALSE(s->g.status().authCounted);
+  TEST_ASSERT_EQUAL_UINT32(1, s->g.metrics().entries);
+  TEST_ASSERT_TRUE(s->g.requestReleaseExit().ok);
   TEST_ASSERT_EQUAL_UINT16(0, s->g.occupied());
+  s->limit(false); s->run(110);
+  TEST_ASSERT_TRUE(s->g.requestClose().ok);
+  s->run(160); s->limit(true); s->run(5);
+  TEST_ASSERT_EQUAL(Auth::NENHUMA, s->g.auth());
+  TEST_ASSERT_EQUAL_UINT16(0, s->g.occupied());
+  TEST_ASSERT_EQUAL_UINT32(1, s->g.metrics().exits);
+  delete s;
+}
+
+void test_entrada_automatica_sem_passagem_expira_sem_contar() {
+  Sim* s = openGate();
+  s->g.requestMode(GateMode::MANUAL);
+  TEST_ASSERT_FALSE(s->g.status().authCounted);
+  TEST_ASSERT_TRUE(s->g.requestClose().ok);
+  s->run(160); s->limit(true); s->run(5);
+  TEST_ASSERT_EQUAL(Auth::NENHUMA, s->g.auth());
+  TEST_ASSERT_EQUAL_UINT16(0, s->g.occupied());
+  TEST_ASSERT_EQUAL_UINT32(0, s->g.metrics().entries);
+  delete s;
+}
+
+void test_comandos_permitem_excedente_sem_duplicar_contagem() {
+  Sim* s = mk(true, 1); s->g.requestMode(GateMode::MANUAL);
+  TEST_ASSERT_TRUE(s->g.requestReleaseEntry().ok);
+  s->limit(false); s->run(110); s->pass();
+  TEST_ASSERT_EQUAL_UINT16(1, s->g.occupied());
+  TEST_ASSERT_TRUE(s->g.requestReleaseEntry().ok);
+  TEST_ASSERT_EQUAL_UINT16(2, s->g.occupied());
+  s->pass();
+  TEST_ASSERT_EQUAL_UINT16(2, s->g.occupied());
+  TEST_ASSERT_EQUAL_UINT32(2, s->g.metrics().entries);
+  TEST_ASSERT_TRUE(s->g.requestReleaseExit().ok);
+  TEST_ASSERT_EQUAL_UINT16(1, s->g.occupied());
+  s->pass();
+  TEST_ASSERT_EQUAL_UINT16(1, s->g.occupied());   // saiu o excedente, estacionamento continua cheio
+  TEST_ASSERT_TRUE(s->g.requestReleaseExit().ok);
+  TEST_ASSERT_EQUAL_UINT16(0, s->g.occupied());
+  s->pass();
+  TEST_ASSERT_EQUAL_UINT16(0, s->g.occupied());
+  TEST_ASSERT_EQUAL(409, s->g.requestReleaseExit().http);
+  TEST_ASSERT_EQUAL_UINT32(2, s->g.metrics().exits);
+  delete s;
+}
+
+void test_ajuste_aceita_mais_veiculos_que_vagas() {
+  Sim* s = mk();
+  TEST_ASSERT_TRUE(s->g.requestSetOccupied(6).ok);
+  TEST_ASSERT_EQUAL_UINT16(6, s->g.occupied());
+  TEST_ASSERT_TRUE(s->g.requestReleaseEntry().ok);
+  TEST_ASSERT_EQUAL_UINT16(7, s->g.occupied());
+  delete s;
+}
+
+void test_contagem_no_limite_numerico_nao_volta_a_zero() {
+  Sim* s = mk();
+  TEST_ASSERT_TRUE(s->g.requestSetOccupied(UINT16_MAX).ok);
+  TEST_ASSERT_TRUE(s->g.requestReleaseEntry().ok);
+  TEST_ASSERT_EQUAL_UINT16(UINT16_MAX, s->g.occupied());
   delete s;
 }
 
@@ -283,6 +362,65 @@ void test_liberar_em_falha_e_recusado() {
   TEST_ASSERT_EQUAL(GateState::FALHA, s->st());
   TEST_ASSERT_EQUAL(409, s->g.requestReleaseEntry().http);
   delete s;
+}
+
+static GateConfig benchCfg() {
+  GateConfig c = fastCfg(); c.requireLimitSwitch = false;
+  return c;
+}
+
+void test_bancada_ciclo_automatico_conta_passagem_e_fecha_sem_chave() {
+  Sim s(benchCfg()); s.init(false); s.run(1000);
+  TEST_ASSERT_EQUAL(GateState::FECHADA, s.st());
+  s.car(true); s.run(110); s.car(false);
+  TEST_ASSERT_EQUAL(GateState::ABERTA, s.st());
+  s.pass(); s.run(500);
+  TEST_ASSERT_EQUAL_UINT16(1, s.g.occupied());
+  TEST_ASSERT_EQUAL_UINT32(1, s.g.metrics().entries);
+  TEST_ASSERT_EQUAL_UINT32(1, s.g.metrics().closeCycles);
+  TEST_ASSERT_EQUAL(GateState::FECHADA, s.st());
+  TEST_ASSERT_EQUAL_FLOAT(0.0f, s.g.servoAngle());
+  TEST_ASSERT_EQUAL(FaultCode::NENHUMA, s.g.fault());
+}
+
+void test_bancada_chave_pressionada_nao_interrompe_movimento() {
+  Sim s(benchCfg()); s.init(true); s.run(5);
+  s.g.requestMode(GateMode::MANUAL);
+  TEST_ASSERT_TRUE(s.g.requestOpen().ok); s.run(1000);
+  TEST_ASSERT_EQUAL(GateState::ABERTA, s.st());
+  TEST_ASSERT_TRUE(s.g.requestClose().ok); s.run(100);
+  TEST_ASSERT_EQUAL(GateState::FECHANDO, s.st());
+  s.run(100);
+  TEST_ASSERT_EQUAL(GateState::FECHADA, s.st());
+  TEST_ASSERT_EQUAL_FLOAT(0.0f, s.g.servoAngle());
+  s.limit(false); s.run(1000);
+  TEST_ASSERT_EQUAL(FaultCode::NENHUMA, s.g.fault());
+}
+
+void test_bancada_obstaculo_bloqueia_fechamento_e_reabre_com_sinal_raw() {
+  Sim s(benchCfg()); s.init(false); s.run(5);
+  s.car(true); s.run(110); s.car(false);
+  s.obstacle(true); s.run(1000);
+  TEST_ASSERT_EQUAL(GateState::ABERTA, s.st());
+  TEST_ASSERT_EQUAL(409, s.g.requestClose().http);
+  s.obstacle(false); s.run(330);
+  TEST_ASSERT_EQUAL(GateState::FECHANDO, s.st());
+  s.in.obstacleRaw = true; s.run(1);
+  TEST_ASSERT_EQUAL(GateState::ABRINDO, s.st());
+  TEST_ASSERT_EQUAL_UINT32(1, s.g.metrics().reversals);
+  TEST_ASSERT_EQUAL_UINT32(0, s.g.metrics().closeStartedWithObstacle);
+  s.run(1000);
+  TEST_ASSERT_EQUAL(GateState::ABERTA, s.st());
+  TEST_ASSERT_EQUAL(FaultCode::NENHUMA, s.g.fault());
+}
+
+void test_bancada_aguarda_passagem_livre_antes_de_acionar_servo_no_boot() {
+  Sim s(benchCfg()); s.obstacle(true); s.init(false); s.run(1000);
+  TEST_ASSERT_EQUAL(GateState::INICIALIZANDO, s.st());
+  TEST_ASSERT_FALSE(s.g.servoEnabled());
+  s.obstacle(false); s.run(5);
+  TEST_ASSERT_EQUAL(GateState::FECHADA, s.st());
+  TEST_ASSERT_TRUE(s.g.servoEnabled());
 }
 
 int main() {
@@ -305,10 +443,18 @@ int main() {
   RUN_TEST(test_fim_de_curso_perdido_com_cancela_fechada_gera_falha);
   RUN_TEST(test_filtro_rejeita_pulso_curto_e_aceita_estavel);
   RUN_TEST(test_entrada_automatica_conta_vaga_na_passagem);
-  RUN_TEST(test_lotado_nega_entrada_e_mantem_fechada);
+  RUN_TEST(test_lotado_permite_entrada_automatica_e_conta_excedente);
   RUN_TEST(test_operador_libera_saida_e_decrementa);
   RUN_TEST(test_operador_libera_entrada_em_modo_manual);
-  RUN_TEST(test_autorizacao_expira_se_ninguem_passa);
+  RUN_TEST(test_contagem_do_operador_persiste_ao_fechar_sem_passagem);
+  RUN_TEST(test_entrada_automatica_sem_passagem_expira_sem_contar);
+  RUN_TEST(test_comandos_permitem_excedente_sem_duplicar_contagem);
+  RUN_TEST(test_ajuste_aceita_mais_veiculos_que_vagas);
+  RUN_TEST(test_contagem_no_limite_numerico_nao_volta_a_zero);
   RUN_TEST(test_liberar_em_falha_e_recusado);
+  RUN_TEST(test_bancada_ciclo_automatico_conta_passagem_e_fecha_sem_chave);
+  RUN_TEST(test_bancada_chave_pressionada_nao_interrompe_movimento);
+  RUN_TEST(test_bancada_obstaculo_bloqueia_fechamento_e_reabre_com_sinal_raw);
+  RUN_TEST(test_bancada_aguarda_passagem_livre_antes_de_acionar_servo_no_boot);
   return UNITY_END();
 }

@@ -55,7 +55,7 @@ struct GateMetrics {
   uint32_t rejectedCommands = 0;     // comandos recusados (409)
   uint32_t entries = 0;              // entradas contadas
   uint32_t exits = 0;                // saidas contadas
-  uint32_t deniedFull = 0;           // veiculos barrados por estacionamento lotado
+  uint32_t deniedFull = 0;           // compatibilidade da API: lotacao nao bloqueia entradas
   uint32_t respTotal = 0;            // quantas respostas T01 ja foram medidas
   uint32_t respMs[RESP_LOG_SIZE] = {0};  // T01: ultimas medicoes deteccao -> inicio da abertura (anel)
 };
@@ -68,6 +68,7 @@ struct GateStatus {
   float     servoAngle; bool servoEnabled;
   bool      ledGreen, ledRed;
   Auth      auth;
+  bool      authCounted;
   uint16_t  capacity, occupied;
   GateMetrics metrics;
   uint8_t   eventCount; GateEvent events[EVENT_LOG_SIZE];  // do mais antigo para o mais novo
@@ -87,9 +88,9 @@ class GateController {
   CmdResult requestClose();
   CmdResult requestMode(GateMode m);
   CmdResult requestResetFault();
-  CmdResult requestReleaseEntry();             // operador libera UMA entrada (exige vaga livre)
+  CmdResult requestReleaseEntry();             // operador libera UMA entrada, mesmo sem vaga
   CmdResult requestReleaseExit();              // operador libera UMA saida (exige veiculo dentro)
-  CmdResult requestSetOccupied(uint16_t n);    // ajuste manual da ocupacao (0..capacidade)
+  CmdResult requestSetOccupied(uint16_t n);    // total de veiculos no local, pode superar as vagas
 
   // ---- Saidas para o hardware ----
   bool  servoEnabled() const { return servoEnabled_; }  // false = nao gerar PWM
@@ -119,6 +120,7 @@ class GateController {
   void moveToward(float target, float degPerMs, uint32_t dt);
   void recordResponse(uint32_t ms);
   CmdResult release(Auth a);
+  void countAuthorization();
   void completePassage();
 
   GateConfig cfg_;
@@ -133,6 +135,7 @@ class GateController {
   uint32_t   limitWaitSince_ = 0;
   uint32_t   closeStartedAt_ = 0;
   Auth       auth_ = Auth::NENHUMA;
+  bool       authCounted_ = false;   // comandos do operador ja atualizam a ocupacao
   uint16_t   occupied_ = 0;
   bool       prevObstacle_ = false;
   bool       arrivalHandled_ = false;  // o veiculo que esta no sensor de chegada ja foi tratado

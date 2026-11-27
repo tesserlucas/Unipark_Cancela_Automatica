@@ -18,7 +18,7 @@ export function Dashboard() {
   const { status: s, lost, history, metrics } = useGate();
   if (!s) return <Loading lost={lost} />;
   const { parking } = s;
-  const pct = Math.round((parking.occupied / parking.capacity) * 100);
+  const pct = Math.round((Math.min(parking.occupied, parking.capacity) / Math.max(1, parking.capacity)) * 100);
   const today = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }).format(new Date());
 
   return (
@@ -29,7 +29,7 @@ export function Dashboard() {
         <StatCard title="Vagas livres" icon={ParkingCircle} accent={parking.free === 0 ? 'rose' : 'emerald'} value={<AnimatedNumber value={parking.free} />} hint={`de ${parking.capacity} vagas`} />
         <StatCard title="Ocupação" icon={CarFront} accent="brand" value={`${pct}%`} hint={`${parking.occupied} veículo(s) dentro`} trend={history.map(p => p.occupied)} delay={60} />
         <StatCard title="Cancela" icon={Zap} accent={s.state === 'FALHA' ? 'rose' : s.state === 'ABERTA' ? 'emerald' : 'amber'} value={STATE_LABEL[s.state]} hint={`há ${fmtDuration(s.stateAgeMs)}`} delay={120} />
-        <StatCard title="Entradas / Saídas" icon={ArrowLeftRight} accent="slate" value={`${parking.entries} / ${parking.exits}`} hint={`${parking.deniedFull} barrado(s) por lotação`} delay={180} />
+        <StatCard title="Entradas / Saídas" icon={ArrowLeftRight} accent="slate" value={`${parking.entries} / ${parking.exits}`} hint={`${Math.max(0, parking.occupied - parking.capacity)} veículo(s) sem vaga disponível`} delay={180} />
       </div>
 
       <div className="mt-4 grid gap-4 lg:grid-cols-3">
@@ -44,8 +44,8 @@ export function Dashboard() {
         </Card>
 
         <Card className="lg:col-span-2">
-          <CardHeader title="Vagas" icon={<SquareParking className="size-4" />} subtitle={`${parking.occupied} de ${parking.capacity} ocupadas`} />
-          <ParkingLot capacity={parking.capacity} occupied={parking.occupied} pending={parking.auth} />
+          <CardHeader title="Vagas" icon={<SquareParking className="size-4" />} subtitle={`${parking.occupied} veículo(s) no local para ${parking.capacity} vagas`} />
+          <ParkingLot capacity={parking.capacity} occupied={parking.occupied} pending={parking.auth} counted={parking.authCounted} />
         </Card>
 
         <Card>

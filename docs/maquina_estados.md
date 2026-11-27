@@ -52,11 +52,11 @@ FALHA→ABRINDO/ABERTA, qualquer saída de FALHA sem `reset-fault`.
 
 | Comando | Condições (senão 409) |
 |---|---|
-| `release-entry` | Sem FALHA/INICIALIZANDO; há vaga livre; nenhuma autorização pendente |
+| `release-entry` | Sem FALHA/INICIALIZANDO; nenhuma autorização pendente; lotação não impede entrada |
 | `release-exit` | Sem FALHA/INICIALIZANDO; há veículo dentro; nenhuma autorização pendente |
-| `parking/occupied` | Valor numérico (400 se inválido ou acima da capacidade) |
+| `parking/occupied` | Valor inteiro não negativo válido; pode superar a quantidade de vagas |
 
-Em FECHADA/FECHANDO o comando inicia a abertura (reabrir é seguro); em ABRINDO/ABERTA apenas registra a autorização. A contagem ocorre na passagem (sensor de passagem), nunca no comando.
+Em FECHADA/FECHANDO o comando inicia a abertura (reabrir é seguro); em ABRINDO/ABERTA registra a autorização. Os comandos aceitos atualizam a ocupação e o contador de entradas/saídas imediatamente. `authCounted` indica que a autorização já foi contabilizada; o sensor encerra a passagem sem contar novamente. Ao fechar ou entrar em FALHA sem passagem, a autorização expira e a contagem do operador é mantida. Na entrada automática, a contagem continua ocorrendo apenas na passagem pelo sensor.
 
 ## Prioridade das condições de segurança
 

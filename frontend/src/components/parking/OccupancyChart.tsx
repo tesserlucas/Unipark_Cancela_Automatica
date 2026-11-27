@@ -11,7 +11,10 @@ export function OccupancyChart({ points, capacity }: Props) {
   const t0 = points[0].t;
   const t1 = Math.max(Date.now(), points[points.length - 1].t + 1);
   const x = (t: number) => PAD + ((t - t0) / (t1 - t0)) * (W - PAD * 2);
-  const y = (v: number) => H - PAD - (v / Math.max(1, capacity)) * (H - PAD * 2);
+  const maximum = Math.max(1, capacity, ...points.map(p => p.occupied));
+  const tickStep = Math.max(1, Math.ceil(maximum / 5));
+  const ticks = [...new Set([...Array.from({ length: Math.floor(maximum / tickStep) + 1 }, (_, i) => i * tickStep), maximum])];
+  const y = (v: number) => H - PAD - (v / maximum) * (H - PAD * 2);
 
   let d = `M ${x(points[0].t)} ${y(points[0].occupied)}`;
   for (let i = 1; i < points.length; i++) d += ` H ${x(points[i].t)} V ${y(points[i].occupied)}`;
@@ -26,7 +29,7 @@ export function OccupancyChart({ points, capacity }: Props) {
           <stop offset="1" stopColor="#0081ef" stopOpacity="0.02" />
         </linearGradient>
       </defs>
-      {Array.from({ length: capacity + 1 }, (_, v) => (
+      {ticks.map(v => (
         <g key={v}>
           <line x1={PAD} x2={W - PAD} y1={y(v)} y2={y(v)} stroke="currentColor" opacity="0.1" />
           <text x={PAD - 6} y={y(v) + 3} textAnchor="end" fontSize="9" fill="currentColor" opacity="0.6">{v}</text>

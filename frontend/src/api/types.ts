@@ -9,10 +9,11 @@ export interface GateEvent { t: number; msg: string; at?: number }
 export interface Status {
   state: GateState;
   mode: GateMode;
+  benchMode?: boolean;
   stateAgeMs: number;
   uptimeMs: number;
   fault: { code: string; message: string };
-  parking: { capacity: number; occupied: number; free: number; auth: Auth; entries: number; exits: number; deniedFull: number };
+  parking: { capacity: number; occupied: number; free: number; auth: Auth; authCounted: boolean; entries: number; exits: number; deniedFull: number };
   sensors: { arrival: boolean; obstacle: boolean; limit: boolean };
   servo: { angle: number; enabled: boolean };
   leds: { green: boolean; red: boolean };

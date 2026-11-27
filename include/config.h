@@ -9,7 +9,7 @@
 // Nenhum destes e pino de boot (strapping: 0, 2, 5, 12, 15) e todos aceitam saida.
 constexpr uint8_t PIN_ARRIVAL   = 32;  // FC-51 de chegada   (OUT)
 constexpr uint8_t PIN_OBSTACLE  = 33;  // FC-51 de passagem  (OUT)
-constexpr uint8_t PIN_SERVO     = 18;  // SG90 - sinal PWM
+constexpr uint8_t PIN_SERVO     = 18;  // sinal PWM direto ao servo (montagem atual)
 constexpr uint8_t PIN_LED_GREEN = 16;  // LED verde (via 220 ohm)
 constexpr uint8_t PIN_LED_RED   = 17;  // LED vermelho (via 220 ohm)
 constexpr uint8_t PIN_LIMIT     = 26;  // Fim de curso (NO -> GPIO, COM -> GND)
@@ -33,7 +33,12 @@ constexpr FilterTimes FILTER_LIMIT    = {30, 30};    // fim de curso: elimina re
 constexpr uint16_t PARKING_CAPACITY = 5;   // total de vagas
 
 // ---------- Parametros da cancela (calibrar no hardware real!) ----------
+#ifndef ENABLE_BENCH_MODE
+#define ENABLE_BENCH_MODE 0
+#endif
+
 struct GateConfig {
+  bool     requireLimitSwitch = !ENABLE_BENCH_MODE; // bancada: servo solto, posicao estimada
   float    angleClosed      = 0.0f;     // graus com o palito horizontal (FECHADA)
   float    angleOpen        = 90.0f;    // graus com o palito vertical (ABERTA)
   uint32_t travelOpenMs     = 1000;     // tempo estimado para ir de fechada ate aberta
@@ -54,8 +59,13 @@ constexpr uint8_t  AP_MAX_CLIENTS  = 4;
 constexpr uint32_t AP_WATCHDOG_MS  = 5000;  // intervalo de verificacao do Access Point
 
 // ---------- Servo SG90 ----------
-constexpr uint16_t SERVO_US_MIN = 500;    // pulso para 0 graus
-constexpr uint16_t SERVO_US_MAX = 2400;   // pulso para 180 graus (reduza se o servo "zumbir" no fim)
+// Ligacao direta D18 -> sinal do servo: pulsos HIGH, sem inversao.
+// Use true apenas com um estagio inversor BC547B montado no sinal.
+constexpr bool SERVO_PWM_INVERTED = false;
+// Faixa inicial conservadora; calibrar o curso real antes de prender a haste.
+// Os angulos do software sao referencias de comando, nao medidas fisicas.
+constexpr uint16_t SERVO_US_MIN = 1000;   // referencia de 0 graus
+constexpr uint16_t SERVO_US_MAX = 2000;   // referencia de 180 graus
 
 // ---------- Simulacao de falha (somente ensaios) ----------
 // Habilitada apenas no ambiente PlatformIO "faultsim" (-D ENABLE_FAULT_SIM=1).

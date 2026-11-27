@@ -13,7 +13,7 @@ export function ParkingControls({ status }: { status: Status }) {
   const off = busy || lost;
   const blockedState = state === 'FALHA' || state === 'INICIALIZANDO';
   const pending = parking.auth !== 'NENHUMA';
-  const canEntry = !off && !blockedState && parking.free > 0 && !pending;
+  const canEntry = !off && !blockedState && !pending;
   const canExit = !off && !blockedState && parking.occupied > 0 && !pending;
 
   const submit = async (e: FormEvent) => {
@@ -34,10 +34,12 @@ export function ParkingControls({ status }: { status: Status }) {
       </div>
       {pending && (
         <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">
-          Passagem de {parking.auth === 'ENTRADA' ? 'entrada' : 'saída'} autorizada: aguardando o veículo cruzar o sensor.
+          {parking.authCounted
+            ? `${parking.auth === 'ENTRADA' ? 'Entrada contabilizada: veículo no local.' : 'Saída contabilizada: um veículo a menos no local.'} Aguarde a passagem ou o fechamento para liberar outro veículo.`
+            : 'Entrada automática autorizada: a vaga será ocupada quando o veículo cruzar o sensor de passagem.'}
         </p>
       )}
-      {parking.free === 0 && <p className="text-xs text-[var(--text-muted)]">Estacionamento lotado: liberar entrada está bloqueado.</p>}
+      {parking.free === 0 && <p className="text-xs text-[var(--text-muted)]">Sem vagas disponíveis. A entrada continua liberada; quem não estacionar pode sair pelo painel.</p>}
       {parking.occupied === 0 && <p className="text-xs text-[var(--text-muted)]">Estacionamento vazio: liberar saída está bloqueado.</p>}
 
       <form onSubmit={submit} className="flex flex-wrap items-end gap-3 border-t border-[var(--border)] pt-4">
@@ -47,10 +49,10 @@ export function ParkingControls({ status }: { status: Status }) {
             type="number"
             inputMode="numeric"
             min={0}
-            max={parking.capacity}
+            max={9999}
             value={value}
             onChange={e => setValue(e.target.value)}
-            placeholder={`0 a ${parking.capacity}`}
+            placeholder="Veículos no local"
             className="h-11 w-40 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-sm text-[var(--text)]"
           />
         </label>

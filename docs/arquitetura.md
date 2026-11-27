@@ -72,7 +72,7 @@ O ESP32 cria o Access Point `Cancela-ESP32` (senha `cancela123`, canal 6, IP `19
 | `POST /api/reset-fault` | Pede recuperação | 200 / 409 |
 | `POST /api/release-entry` | Operador libera UMA entrada (exige vaga e cancela sem falha) | 200 / 409 |
 | `POST /api/release-exit` | Operador libera UMA saída (exige veículo dentro) | 200 / 409 |
-| `POST /api/parking/occupied` (`value=N`) | Ajusta a ocupação (0 a capacidade) | 200 / 400 |
+| `POST /api/parking/occupied` (`value=N`) | Ajusta o total de veículos no local, inclusive acima das vagas | 200 / 400 |
 | `POST /api/sim/limit` (`masked=0\|1`) | **Só no ambiente `faultsim`**: mascara o fim de curso | 200 / 400 |
 
 Resposta de comandos: `{"ok":true|false,"message":"..."}`. Rotas inexistentes: 404 em JSON. O firmware não possui caminho que gere 500 deliberadamente.
@@ -92,7 +92,7 @@ Exemplo de `GET /api/status`:
 
 ## Estacionamento
 
-`GateController` guarda a ocupação e uma **autorização** (`NENHUMA`, `ENTRADA`, `SAIDA`). A autorização nasce na chegada automática (se houver vaga) ou por `release-entry/exit`, e é consumida quando o sensor de passagem **ativa e desativa** (filtrado) com a cancela ABRINDO/ABERTA/FECHANDO. Ao entrar em FECHADA ou FALHA ela expira. Com autorização pendente, o fechamento automático espera `authWaitMs` (8 s) de passagem livre, para dar tempo ao veículo de chegar ao sensor. O estado fica na RAM: reiniciar o ESP32 zera a ocupação.
+`GateController` guarda o total de veículos no local e uma **autorização** (`NENHUMA`, `ENTRADA`, `SAIDA`). A lotação não bloqueia a entrada; o total pode superar as vagas e `parking.free` é limitado a zero. Assim, sair um veículo excedente não cria uma vaga inexistente. A autorização nasce na chegada automática ou por `release-entry/exit`, e é consumida quando o sensor de passagem **ativa e desativa** (filtrado) com a cancela ABRINDO/ABERTA/FECHANDO. Os comandos do operador contam imediatamente: entrada soma um veículo, saída subtrai um. `parking.authCounted` indica que a autorização já foi contabilizada para impedir contagem duplicada na passagem; na entrada automática, é `false` até a passagem. Ao entrar em FECHADA ou FALHA, a autorização expira, mantendo qualquer contagem já feita pelo operador. Uma liberação por engano pode ser corrigida com `parking/occupied`. Com autorização pendente, o fechamento automático espera `authWaitMs` (8 s) de passagem livre, para dar tempo ao veículo de chegar ao sensor. O estado fica na RAM: reiniciar o ESP32 zera a ocupação. `deniedFull` é mantido em zero por compatibilidade com clientes anteriores.
 
 ## Simulador (desenvolvimento)
 

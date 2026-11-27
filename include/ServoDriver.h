@@ -1,5 +1,5 @@
 #pragma once
-// Servo SG90 acionado direto pelo periferico LEDC (50 Hz). Sem biblioteca externa.
+// Servo SG90 via LEDC (50 Hz), com polaridade selecionada em config.h.
 #include <Arduino.h>
 #include "config.h"
 

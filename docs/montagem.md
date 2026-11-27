@@ -57,9 +57,35 @@ Fios do servo (cores usuais; confira o seu): marrom/preto = GND, vermelho = +5 V
 
 | Fio do servo | Liga em | Tensão | Função |
 |---|---|---|---|
-| Sinal | `D18` (GPIO 18) | 3,3 V (PWM) | Posição |
+| Sinal | D18 diretamente (montagem atual) | 3,3 V (PWM) | Posição |
 | Vermelho | **+5 V da fonte externa** | 5 V | Potência |
 | Marrom/preto | GND comum | 0 V | Retorno |
+
+Na ligação direta atual, use `SERVO_PWM_INVERTED = false` em `include/config.h`.
+O sinal fica baixo entre pulsos. A faixa inicial de comando é 1000–2000 µs;
+calibre as posições com o servo sem haste antes de definir os limites mecânicos.
+
+### Conversão do sinal com BC547B (alternativa)
+
+Monte com USB e fonte desligados. Cada terminal do transistor deve ocupar uma
+trilha diferente da protoboard. Identifique coletor (C), base (B) e emissor (E)
+no datasheet do componente usado.
+
+- D18 → resistor **1 kΩ** → base (B).
+- Base (B) → resistor **10 kΩ** → GND comum.
+- Emissor (E) → GND comum.
+- +5 V da fonte → resistor **4,7 kΩ** → coletor (C).
+- Coletor (C) → fio laranja do SG90. Retire a ligação direta laranja–D18.
+- Vermelho do servo → +5 V; marrom/preto → GND comum à fonte e ao ESP32.
+
+Os resistores podem ser de ¼ W. Não conecte os +5 V diretamente ao D18.
+Somente com esse circuito montado, use `SERVO_PWM_INVERTED = true` em `include/config.h`:
+o D18 gera pulsos baixos, e o transistor os transforma em pulsos altos de 5 V.
+Sem PWM, o D18 fica alto e o coletor fica baixo. A alimentação vermelha do
+servo permanece ligada; o transistor converte apenas o sinal.
+
+Se remover o transistor e voltar à ligação direta D18–laranja, altere
+`SERVO_PWM_INVERTED` para `false` e regrave antes de testar.
 
 Cuidados: **jamais** ligar o vermelho no `3V3`, `VIN` sem análise, ou em um GPIO. O conector tem 3 pinos: confirme a ordem antes de encaixar (inverter queima o servo).
 

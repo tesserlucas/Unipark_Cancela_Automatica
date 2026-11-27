@@ -4,11 +4,11 @@
 
 | Item | Situação |
 |---|---|
-| Firmware principal e 7 programas de teste de hardware **compilam** (PlatformIO, espressif32 6.9.0) | ✅ executado |
+| Firmware de bancada e testes `hw_servo`/`hw_servo_pwm` **compilam** (PlatformIO, espressif32 6.9.0) | ✅ executado |
 | Imagem LittleFS (`buildfs`) gerada | ✅ executado |
-| 23 testes de lógica no PC (`pio test -e native`) | ✅ executado, 23/23 passaram (inclui vagas, lotação, entrada/saída, expiração de autorização) |
+| 31 testes de lógica no PC (`pio test -e native`) | ✅ executado, 31/31 passaram (inclui contagem imediata, veículos excedentes, passagem e proteções) |
 | Simulador do painel (`node frontend/mock/smoke.mjs`) | ✅ executado, passou. Valida a API simulada, não o firmware |
-| Gravação no ESP32 e qualquer teste com hardware | ❌ **NÃO executado** (sem hardware disponível ao desenvolver) |
+| Gravação no ESP32, painel real e medição do PWM no GPIO18 | ✅ executados. O movimento físico do servo segue em investigação; compilar ou medir PWM não confirma sua alimentação |
 | Resultados T01 a T06 | ⬜ **A medir por você**; as tabelas abaixo estão vazias de propósito |
 
 ## 1. Testes individuais de hardware
@@ -29,15 +29,54 @@ pio run -e <ambiente> -t upload ; pio device monitor
 | 5 | `hw_limit` | `t5_fim_de_curso.cpp` | Pressionar a chave imprime ACIONADO. Várias linhas = repique (normal) |
 | 6 | `hw_wifi` | `t6_wifi_ap.cpp` | Rede `Cancela-ESP32` aparece; serial conta clientes |
 | 7 | `hw_http` | `t7_http.cpp` | `http://192.168.4.1/` mostra "ola do ESP32" |
+| 8 | `hw_servo_pwm` | `t8_servo_pwm.cpp` | PWM direto, sem `ServoDriver` nem controle da cancela: 1000/1500/2000 us a 50 Hz |
 
 Ordem sugerida: 1 → 5 → 2 → 3 → 6 → 7 → 4 (servo por último, já com a fonte externa e o palito sem tocar na bancada).
+
+### Testar apenas o servo com PWM direto
+
+Use o servo sem haste ou carga presa, pois este teste percorre uma faixa maior
+que a abertura configurada na cancela. Com as fontes desligadas, confira:
+na montagem direta atual, laranja/amarelo no GPIO18 e
+`SERVO_PWM_INVERTED = false`. Vermelho no positivo de 5 V externo e
+marrom/preto no negativo da fonte, interligado ao GND do ESP32.
+Se utilizar a alternativa com BC547B, siga `montagem.md`, seção 6, e
+selecione `SERVO_PWM_INVERTED = true` somente com o inversor montado.
+Depois ligue a alimentação e execute, na raiz do projeto:
+
+```powershell
+$pioPython = "$env:LOCALAPPDATA\Programs\Python\Python313\python.exe"
+& $pioPython -m platformio run -e hw_servo_pwm -t upload --upload-port COM4
+& $pioPython -m platformio device monitor --port COM4 --baud 115200
+```
+
+O teste usa o core Arduino-ESP32 e a polaridade de `config.h`, sem `ServoDriver`,
+sensores, contagem ou Wi-Fi. Alterna 1500, 1000, 1500 e 2000 microssegundos a
+50 Hz, com 2 segundos em cada posicao. Sao tres ciclos; depois retorna a 1500 us
+e desliga o PWM. Pressione apenas EN/RESET para repetir, inclusive se o teste
+ja terminou quando o monitor serial abriu. A posicao fisica depende do servo.
+
+Com `SERVO_PWM_INVERTED = true`, os tempos indicados são pulsos LOW no D18
+e HIGH no coletor. O teste `hw_servo` mede os pulsos LOW do próprio GPIO;
+isso não confirma a tensão de 5 V, nem a forma de onda no conector do servo.
+Não conecte o coletor de 5 V a uma entrada do ESP32 para medir.
+
+Durante esse firmware a rede Wi-Fi do UniPark nao aparece. Para voltar ao
+projeto, encerre o monitor com Ctrl+C e execute:
+
+```powershell
+& $pioPython -m platformio run -e bench -t upload --upload-port COM4
+```
+
+Nao e necessario `uploadfs`: o painel ja gravado permanece na flash.
+O reinicio zera a ocupacao e os contadores que ficam na RAM.
 
 ## 1b. Teste do estacionamento no hardware (a executar)
 
 1. Modo automático, 5 vagas livres. Aproxime o carrinho do sensor de chegada: a cancela abre; as vagas **só diminuem depois** que o carrinho cruzar o sensor de passagem.
-2. Repita até lotar: a 6ª tentativa **não abre** e o painel mostra LOTADO.
-3. `LIBERAR SAÍDA` + passagem: as vagas livres sobem 1. `LIBERAR ENTRADA` com lotado: recusado (409).
-4. Autorização sem passagem: libere a entrada e não passe nada; a cancela fecha e a contagem não muda.
+2. Repita até lotar: a 6ª entrada também abre e, após a passagem automática, registra 6 veículos no local para 5 vagas. As vagas livres permanecem em zero.
+3. `LIBERAR SAÍDA` desconta um veículo imediatamente; a passagem não desconta novamente. `LIBERAR ENTRADA` com lotado deve ser aceito e contar um veículo excedente. As vagas livres ficam em zero enquanto houver tantos veículos quanto vagas, ou mais.
+4. Sem passagem: a entrada automática não conta veículos. Nos comandos do operador, a contagem é imediata e é mantida após fechar, mesmo sem passagem; uma liberação por engano pode ser corrigida em Ajustar ocupação.
 5. Registre os resultados na planilha.
 
 ## 2. Testes de lógica no PC

@@ -55,8 +55,9 @@ void GateController::recordResponse(uint32_t ms) {
 // ---------------------------------------------------------------- transicoes
 void GateController::setState(GateState s, const char* why) {
   if ((s == GateState::FECHADA || s == GateState::FALHA) && auth_ != Auth::NENHUMA) {
+    logEvent(authCounted_ ? "Passagem encerrada: contagem do operador mantida" : "Autorizacao expirou sem passagem");
     auth_ = Auth::NENHUMA;                       // autorizacao so vale enquanto a cancela esta aberta
-    logEvent("Autorizacao expirou sem passagem");
+    authCounted_ = false;
   }
   state_ = s;
   stateSince_ = in_.now;
@@ -122,7 +123,10 @@ void GateController::update(const GateInputs& in) {
 
   switch (state_) {
     case GateState::INICIALIZANDO:
-      if (in_.limit) {
+      if (!cfg_.requireLimitSwitch && !obstacleBlocked()) {
+        angle_ = cfg_.angleClosed; servoEnabled_ = true;
+        setState(GateState::FECHADA, "Bancada: posicao fechada comandada");
+      } else if (cfg_.requireLimitSwitch && in_.limit) {
         angle_ = cfg_.angleClosed; servoEnabled_ = true;
         setState(GateState::FECHADA, "Fim de curso acionado: cancela fechada");
       } else if (!obstacleBlocked()) {
@@ -133,18 +137,15 @@ void GateController::update(const GateInputs& in) {
       break;  // com obstaculo: aguarda, sem gerar PWM
 
     case GateState::FECHADA:
-      if (!in_.limit && elapsedMs(in_.now, in_.limitChangedAt) >= cfg_.limitLostMs) {
+      if (cfg_.requireLimitSwitch && !in_.limit && elapsedMs(in_.now, in_.limitChangedAt) >= cfg_.limitLostMs) {
         enterFault(FaultCode::FIM_CURSO_PERDIDO);
       } else if (mode_ == GateMode::AUTOMATICO && in_.arrival && !arrivalHandled_) {
         arrivalHandled_ = true;
-        if (occupied_ >= cfg_.capacity) {
-          metrics_.deniedFull++;
-          logEvent("Lotado: entrada negada");
-        } else {
-          recordResponse(elapsedMs(in_.now, in_.arrivalRawSince));   // T01
-          auth_ = Auth::ENTRADA;
-          startOpening("Veiculo detectado: abrindo");
-        }
+        if (occupied_ >= cfg_.capacity) logEvent("Lotado: entrada permitida sem vaga");
+        recordResponse(elapsedMs(in_.now, in_.arrivalRawSince));   // T01
+        auth_ = Auth::ENTRADA;
+        authCounted_ = false;
+        startOpening("Veiculo detectado: abrindo");
       }
       break;
 
@@ -154,7 +155,7 @@ void GateController::update(const GateInputs& in) {
       break;
 
     case GateState::ABERTA:
-      if (in_.limit && elapsedMs(in_.now, in_.limitChangedAt) >= cfg_.openStuckMs &&
+      if (cfg_.requireLimitSwitch && in_.limit && elapsedMs(in_.now, in_.limitChangedAt) >= cfg_.openStuckMs &&
           elapsedMs(in_.now, stateSince_) >= cfg_.openStuckMs) {
         enterFault(FaultCode::FIM_CURSO_PRESO);
       } else if (mode_ == GateMode::AUTOMATICO && !obstacleBlocked()) {
@@ -173,11 +174,14 @@ void GateController::update(const GateInputs& in) {
         break;
       }
       moveToward(cfg_.angleClosed, closeRate, dt);
-      if (in_.limit) {
+      if (cfg_.requireLimitSwitch && in_.limit) {
         metrics_.closeCycles++;
         setState(GateState::FECHADA, "Fechada (fim de curso confirmou)");
       } else if (angle_ == cfg_.angleClosed) {
-        if (!limitWaiting_) { limitWaiting_ = true; limitWaitSince_ = in_.now; }
+        if (!cfg_.requireLimitSwitch) {
+          metrics_.closeCycles++;
+          setState(GateState::FECHADA, "Bancada: fechamento estimado por tempo");
+        } else if (!limitWaiting_) { limitWaiting_ = true; limitWaitSince_ = in_.now; }
         else if (elapsedMs(in_.now, limitWaitSince_) >= cfg_.limitConfirmMs) {
           metrics_.lastFaultDetectMs = elapsedMs(in_.now, closeStartedAt_);
           enterFault(FaultCode::FIM_CURSO_TIMEOUT);
@@ -266,17 +270,25 @@ CmdResult GateController::requestResetFault() {
   return {true, 200, "Recuperacao iniciada: uma tentativa de fechamento"};
 }
 
-void GateController::completePassage() {
+void GateController::countAuthorization() {
   if (auth_ == Auth::ENTRADA) {
-    if (occupied_ < cfg_.capacity) occupied_++;
+    if (occupied_ >= cfg_.capacity) logEvent("Entrada sem vaga: veiculo pode sair pelo painel");
+    if (occupied_ < UINT16_MAX) occupied_++;
     metrics_.entries++;
-    logEvent("Entrada concluida: vaga ocupada");
+    logEvent("Entrada contabilizada: veiculo no local");
   } else {
     if (occupied_ > 0) occupied_--;
     metrics_.exits++;
-    logEvent("Saida concluida: vaga liberada");
+    logEvent("Saida contabilizada: veiculo deixou o local");
   }
+  authCounted_ = true;
+}
+
+void GateController::completePassage() {
+  if (!authCounted_) countAuthorization();
+  logEvent(auth_ == Auth::ENTRADA ? "Passagem de entrada confirmada" : "Passagem de saida confirmada");
   auth_ = Auth::NENHUMA;
+  authCounted_ = false;
 }
 
 CmdResult GateController::release(Auth a) {
@@ -284,22 +296,21 @@ CmdResult GateController::release(Auth a) {
   const char* why = nullptr;
   if (state_ == GateState::FALHA) why = "Em FALHA: recupere a falha antes";
   else if (state_ == GateState::INICIALIZANDO) why = "Sistema inicializando";
-  else if (entry && occupied_ >= cfg_.capacity) why = "Estacionamento lotado: sem vagas";
   else if (!entry && occupied_ == 0) why = "Estacionamento vazio: nenhuma saida a liberar";
   else if (auth_ != Auth::NENHUMA) why = "Ja existe uma passagem autorizada aguardando o veiculo";
   if (why) { metrics_.rejectedCommands++; return {false, 409, why}; }
 
   auth_ = a;
+  countAuthorization();
   const char* ev = entry ? "Operador liberou ENTRADA" : "Operador liberou SAIDA";
   if (state_ == GateState::FECHADA || state_ == GateState::FECHANDO) startOpening(ev);   // reabrir e seguro
   else logEvent(ev);                                                                     // ja aberta/abrindo
-  return {true, 200, entry ? "Entrada liberada: aguardando o veiculo" : "Saida liberada: aguardando o veiculo"};
+  return {true, 200, entry ? "Entrada liberada: veiculo contabilizado" : "Saida liberada: veiculo descontado"};
 }
 CmdResult GateController::requestReleaseEntry() { return release(Auth::ENTRADA); }
 CmdResult GateController::requestReleaseExit()  { return release(Auth::SAIDA); }
 
 CmdResult GateController::requestSetOccupied(uint16_t n) {
-  if (n > cfg_.capacity) return {false, 400, "Ocupacao acima da capacidade"};
   occupied_ = n;
   logEvent("Operador ajustou a ocupacao");
   return {true, 200, "Ocupacao ajustada"};
@@ -326,6 +337,7 @@ GateStatus GateController::status() const {
   s.servoAngle = angle_; s.servoEnabled = servoEnabled_;
   s.ledGreen = ledGreen(); s.ledRed = ledRed();
   s.auth = auth_; s.capacity = cfg_.capacity; s.occupied = occupied_;
+  s.authCounted = authCounted_;
   s.metrics = metrics_;
   s.eventCount = evCount_;
   uint8_t start = (evHead_ + EVENT_LOG_SIZE - evCount_) % EVENT_LOG_SIZE;

@@ -11,12 +11,14 @@
 | Microinterruptor (fim de curso) | 1 | Usar contatos **COM** e **NO** |
 | LED vermelho / verde | 1 / 1 | |
 | Resistor 220 Ω | 2 | Um por LED |
+| Transistor NPN BC547B (opcional) | 1 | Alternativa para conversão inversora do PWM para 5 V |
+| Resistores 1 kΩ / 4,7 kΩ / 10 kΩ, ¼ W (opcionais) | 1 de cada | Usados apenas com o BC547B |
 | Fonte 5 V (≥ 1 A) | 1 | Para o servo |
 | Cabo USB de dados | 1 | |
 | Hot Wheels + palito leve | 1 + 1 | Veículo e cancela |
 | **Capacitor eletrolítico 470 µF a 1000 µF, ≥ 10 V** | 1 | *Adicional recomendado* (ver abaixo) |
 
-O único acréscimo é o capacitor. Motivo: o SG90 consome picos de corrente (centenas de mA, ~0,7 A em
+O capacitor ajuda porque o SG90 consome picos de corrente (centenas de mA, ~0,7 A em
 travamento) ao partir; sem capacitor a tensão do servo oscila e pode causar tremor ou reinício do ESP32 se o GND
 for compartilhado de forma ruim. Ele fica **em paralelo com a alimentação do servo** (+ no 5 V, − no GND), o mais perto possível do servo.
 Observe a polaridade (faixa branca = negativo).
@@ -29,7 +31,7 @@ Observe a polaridade (faixa branca = negativo).
 | FC-51 chegada | VCC / GND | 3V3 / GND | 3,3 V | Alimentação |
 | FC-51 passagem | OUT | **33** | 3,3 V | Detecta obstáculo sob a cancela |
 | FC-51 passagem | VCC / GND | 3V3 / GND | 3,3 V | Alimentação |
-| Servo SG90 | Sinal (laranja/amarelo) | **18** | 3,3 V (sinal) | PWM 50 Hz |
+| Servo SG90 | Sinal (laranja/amarelo) | **18 direto (montagem atual)** | 3,3 V | PWM 50 Hz, sem inversão |
 | Servo SG90 | Vermelho | – | **5 V externo** | Potência |
 | Servo SG90 | Marrom/preto | GND comum | 0 V | Retorno |
 | LED verde | Ânodo (perna longa) via 220 Ω | **16** | 3,3 V | Cancela ABERTA |
@@ -50,7 +52,15 @@ Observe a polaridade (faixa branca = negativo).
 9. **Capacitor no servo** (ver acima).
 10. **GPIOs de boot evitados.** Usamos 32, 33, 26, 18, 16, 17. Evitar 0, 2, 5, 12, 15 (strapping) e 6–11 (flash). GPIO 34–39 são só entrada e não têm pull-up. No DevKit V1 com ESP32-WROOM, GPIO 16/17 são livres (em módulos WROVER eles são usados pela PSRAM).
 
-Sinal PWM do servo a 3,3 V: o SG90 normalmente aceita (limiar ≈ 2,5 V). Se o servo ficar tremendo sem motivo, é sinal de alimentação fraca, não de nível lógico.
+Na montagem atual, o sinal está ligado diretamente ao D18 e o firmware usa
+`SERVO_PWM_INVERTED = false`. O BC547B é uma alternativa de conversão de 3,3 V
+para 5 V; se esse circuito for montado, ele inverte a polaridade e requer
+`SERVO_PWM_INVERTED = true`.
+Consulte a ligação completa em `montagem.md`, seção 6. A especificação pública
+da [TowerPro](https://towerpro.com.tw/product/sg90-analog/) informa alimentação
+de 4,8 V, sem especificar o limiar mínimo do sinal; a necessidade da conversão
+deve ser confirmada no servo usado. Tremor ou ausência de movimento também
+podem resultar de alimentação, montagem ou defeito do servo.
 
 ## Limitações dos sensores
 

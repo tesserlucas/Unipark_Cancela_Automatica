@@ -8,16 +8,16 @@ livre e fecha confirmando a posição por um fim de curso. O painel web **UniPar
 
 > **Status honesto do projeto**
 > ✅ Compilado com PlatformIO (firmware, `faultsim`, 7 testes de hardware e imagem LittleFS) e frontend React compilado com Vite.
-> ✅ 23 testes de lógica executados no PC (`pio test -e native`), todos passaram. O simulador do painel passou no roteiro `frontend/mock/smoke.mjs`.
+> ✅ 31 testes de lógica executados no PC (`pio test -e native`), todos passaram. O simulador do painel passou no roteiro `frontend/mock/smoke.mjs`.
 > ❌ **Nunca gravado em um ESP32 real nem testado com hardware**, e o painel React nunca foi aberto em um navegador contra o ESP32. Todos os valores de calibração são pontos de partida. Os resultados T01–T06 devem ser **medidos por você** (`docs/testes.md`).
 
 ## Estacionamento (vagas, entrada e saída)
 
 A cancela é o portão de **entrada e saída** de um estacionamento simulado de **5 vagas** (`PARKING_CAPACITY` em `config.h`).
 
-- **Entrada automática** (modo automático): carro no sensor de chegada + vaga livre → abre com autorização de ENTRADA. Estacionamento lotado → a cancela **não abre** e o evento "Lotado: entrada negada" é registrado.
-- **A vaga só é contada quando o veículo cruza o sensor de passagem** (não no momento do comando). Sem passagem, a autorização expira ao fechar e nada é contado.
-- **Operador pelo painel:** `LIBERAR ENTRADA` (exige vaga livre) e `LIBERAR SAÍDA` (exige veículo dentro). Funcionam nos modos automático e manual, mantêm as proteções de obstáculo e falha, e só existe **uma** autorização pendente por vez.
+- **Entrada automática** (modo automático): carro no sensor de chegada → abre com autorização de ENTRADA, inclusive quando as vagas estão lotadas. A lotação é informativa e não bloqueia a entrada.
+- **Entrada automática:** a vaga é contada quando o veículo cruza o sensor de passagem. Sem passagem, a autorização expira ao fechar e nada é contado.
+- **Operador pelo painel:** `LIBERAR ENTRADA` soma um veículo imediatamente, mesmo sem vaga; `LIBERAR SAÍDA` diminui a contagem imediatamente (exige veículo dentro). O total pode superar as 5 vagas; vagas livres nunca ficam negativas. Exemplo: 6 veículos para 5 vagas → uma saída deixa 5 veículos e zero vagas livres. A passagem pelo sensor não conta novamente. Funcionam nos modos automático e manual, mantêm as proteções de obstáculo e falha, e só existe **uma** autorização pendente por vez. Se ninguém passar, a contagem do operador é mantida; use `AJUSTAR OCUPAÇÃO` para corrigir uma liberação por engano.
 - `AJUSTAR OCUPAÇÃO` corrige a contagem (ex.: após reiniciar o ESP32, que volta a 0 vagas ocupadas; não há memória permanente).
 - Limitação: com um único sensor de passagem não dá para saber a direção nem se o objeto é um carro; a direção vem da **autorização** dada.
 
@@ -37,10 +37,30 @@ Com o ESP32 de volta: conecte o PC à rede `Cancela-ESP32` e use `npm run dev:es
 
 > O simulador é uma cópia em JavaScript da lógica do firmware (`frontend/mock/simulator.js`); **não prova** que o firmware funciona. Ele nunca entra no build gravado no ESP32.
 
+## Teste de bancada com servo solto
+
+Sem uma haste montada para acionar o fim de curso, use o ambiente `bench`:
+
+```
+pio run -e bench -t upload
+pio run -e bench -t uploadfs
+```
+
+Esse firmware inicia em automático: **D32** detecta a chegada e abre o servo;
+**D33** detecta a passagem e impede o fechamento enquanto estiver ocupado.
+Após a passagem ficar livre, a cancela fecha depois de 3 segundos. Sem passagem,
+a autorização aguarda 8 segundos antes do fechamento.
+
+No modo de bancada, as posições são estimadas pelo comando do servo e o fim de
+curso não participa do controle. O painel identifica esse modo. Use-o com o servo
+solto; para a montagem com haste e confirmação física, grave novamente o ambiente
+`esp32dev` e fixe o fim de curso para ser acionado na posição fechada.
+
 ## Sumário da documentação
 
 | Documento | Conteúdo |
 |---|---|
+| `docs/integracao_frontend.md` | Acesso pelo celular, Wi-Fi da cancela e teste de integração pelo navegador |
 | `docs/componentes.md` | Materiais, pinagem, decisões elétricas, limitações dos sensores |
 | `docs/montagem.md` | Tutorial de montagem na protoboard (iniciante) |
 | `docs/arquitetura.md` | Blocos, API REST, Wi-Fi, concorrência, frontend |
@@ -168,7 +188,7 @@ Siga `docs/testes.md` §1: `pio run -e hw_leds -t upload` (e `hw_arrival`, `hw_o
 3. **Passagem livre** por 3 s → FECHANDO. Obstáculo a qualquer momento → reabre.
 4. **Fim de curso** confirma → FECHADA. Não confirmou no prazo → FALHA.
 5. Botões do painel só **pedem**; a máquina de estados decide (200/400/409).
-6. A passagem do veículo pelo sensor de passagem atualiza as vagas (entrada: −1 vaga livre; saída: +1).
+6. Os comandos do operador atualizam o total de veículos imediatamente (entrada: +1 veículo; saída: −1). Na entrada automática, a contagem ocorre ao cruzar o sensor de passagem. As vagas livres nunca ficam negativas, e a lotação não bloqueia a cancela.
 
 ## Roteiro de apresentação (≈ 10 min)
 

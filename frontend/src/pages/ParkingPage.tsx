@@ -34,18 +34,18 @@ export function ParkingPage() {
 
         <Card className="lg:col-span-2">
           <CardHeader title="Mapa de vagas" icon={<SquareParking className="size-4" />} subtitle="A placa conta veículos; não identifica qual vaga está em uso." />
-          <ParkingLot capacity={parking.capacity} occupied={parking.occupied} pending={parking.auth} />
+          <ParkingLot capacity={parking.capacity} occupied={parking.occupied} pending={parking.auth} counted={parking.authCounted} />
         </Card>
 
         <Card className="lg:col-span-2">
-          <CardHeader title="Comandos do operador" icon={<Wrench className="size-4" />} subtitle="A vaga só é contada quando o veículo cruza o sensor de passagem." />
+          <CardHeader title="Comandos do operador" icon={<Wrench className="size-4" />} subtitle="Os comandos atualizam o total de veículos imediatamente. Entradas são permitidas mesmo sem vagas." />
           <ParkingControls status={s} />
         </Card>
 
         <Card>
           <CardHeader title="Contadores" icon={<CarFront className="size-4" />} />
           <dl className="grid grid-cols-3 gap-3 text-center">
-            {[['Entradas', parking.entries], ['Saídas', parking.exits], ['Barrados', parking.deniedFull]].map(([k, v]) => (
+            {[['Entradas', parking.entries], ['Saídas', parking.exits], ['Sem vaga', Math.max(0, parking.occupied - parking.capacity)]].map(([k, v]) => (
               <div key={k} className="rounded-xl bg-[var(--surface-muted)] p-3">
                 <dd className="text-2xl font-bold tabular-nums">{v}</dd>
                 <dt className="text-xs text-[var(--text-muted)]">{k}</dt>

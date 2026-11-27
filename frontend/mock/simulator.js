@@ -29,7 +29,7 @@ export function createSimulator() {
   const g = {
     state: 'INICIALIZANDO', mode: 'AUTOMATICO', fault: 'NENHUMA', since: 0, angle: CFG.angleClosed,
     servoEnabled: false, limitWaiting: false, limitWaitSince: 0, closeStartedAt: 0,
-    auth: 'NENHUMA', occupied: 0, prevObstacle: false, arrivalHandled: false, last: 0,
+    auth: 'NENHUMA', authCounted: false, occupied: 0, prevObstacle: false, arrivalHandled: false, last: 0,
     events: [], resp: [], respTotal: 0,
     m: { openCycles: 0, closeCycles: 0, closeBlockedByObstacle: 0, reversals: 0, closeStartedWithObstacle: 0, faults: 0, lastFaultDetectMs: 0, rejectedCommands: 0, entries: 0, exits: 0, deniedFull: 0 },
   };
@@ -44,7 +44,10 @@ export function createSimulator() {
   const log = msg => { g.events.push({ t: now(), msg: msg.slice(0, 59) }); if (g.events.length > 12) g.events.shift(); };
 
   function setState(s, why) {
-    if ((s === 'FECHADA' || s === 'FALHA') && g.auth !== 'NENHUMA') { g.auth = 'NENHUMA'; log('Autorizacao expirou sem passagem'); }
+    if ((s === 'FECHADA' || s === 'FALHA') && g.auth !== 'NENHUMA') {
+      log(g.authCounted ? 'Passagem encerrada: contagem do operador mantida' : 'Autorizacao expirou sem passagem');
+      g.auth = 'NENHUMA'; g.authCounted = false;
+    }
     g.state = s; g.since = now(); log(why);
   }
   function enterFault(code) { g.fault = code; g.m.faults++; setState('FALHA', FAULT_MSG[code]); }
@@ -57,10 +60,19 @@ export function createSimulator() {
     const step = rate * dt, diff = target - g.angle;
     g.angle = Math.abs(diff) <= step ? target : g.angle + Math.sign(diff) * step;
   }
+  function countAuthorization() {
+    if (g.auth === 'ENTRADA') {
+      if (g.occupied >= CFG.capacity) log('Entrada sem vaga: veiculo pode sair pelo painel');
+      if (g.occupied < 65535) g.occupied++;
+      g.m.entries++; log('Entrada contabilizada: veiculo no local');
+    }
+    else { if (g.occupied > 0) g.occupied--; g.m.exits++; log('Saida contabilizada: veiculo deixou o local'); }
+    g.authCounted = true;
+  }
   function completePassage() {
-    if (g.auth === 'ENTRADA') { if (g.occupied < CFG.capacity) g.occupied++; g.m.entries++; log('Entrada concluida: vaga ocupada'); }
-    else { if (g.occupied > 0) g.occupied--; g.m.exits++; log('Saida concluida: vaga liberada'); }
-    g.auth = 'NENHUMA';
+    if (!g.authCounted) countAuthorization();
+    log(g.auth === 'ENTRADA' ? 'Passagem de entrada confirmada' : 'Passagem de saida confirmada');
+    g.auth = 'NENHUMA'; g.authCounted = false;
   }
 
   function update() {
@@ -83,11 +95,9 @@ export function createSimulator() {
         if (!limit && n - F.limit.changedAt >= CFG.limitLostMs) enterFault('FIM_CURSO_PERDIDO');
         else if (g.mode === 'AUTOMATICO' && arrival && !g.arrivalHandled) {
           g.arrivalHandled = true;
-          if (g.occupied >= CFG.capacity) { g.m.deniedFull++; log('Lotado: entrada negada'); }
-          else {
-            g.resp[g.respTotal++ % 20] = n - F.arrival.rawAt;
-            g.auth = 'ENTRADA'; startOpening('Veiculo detectado: abrindo');
-          }
+          if (g.occupied >= CFG.capacity) log('Lotado: entrada permitida sem vaga');
+          g.resp[g.respTotal++ % 20] = n - F.arrival.rawAt;
+          g.auth = 'ENTRADA'; g.authCounted = false; startOpening('Veiculo detectado: abrindo');
         }
         break;
       case 'ABRINDO':
@@ -124,14 +134,14 @@ export function createSimulator() {
     let why = null;
     if (g.state === 'FALHA') why = 'Em FALHA: recupere a falha antes';
     else if (g.state === 'INICIALIZANDO') why = 'Sistema inicializando';
-    else if (entry && g.occupied >= CFG.capacity) why = 'Estacionamento lotado: sem vagas';
     else if (!entry && g.occupied === 0) why = 'Estacionamento vazio: nenhuma saida a liberar';
     else if (g.auth !== 'NENHUMA') why = 'Ja existe uma passagem autorizada aguardando o veiculo';
     if (why) return reject(409, why);
     g.auth = a;
+    countAuthorization();
     const ev = entry ? 'Operador liberou ENTRADA' : 'Operador liberou SAIDA';
     if (g.state === 'FECHADA' || g.state === 'FECHANDO') startOpening(ev); else log(ev);
-    return R(true, 200, entry ? 'Entrada liberada: aguardando o veiculo' : 'Saida liberada: aguardando o veiculo');
+    return R(true, 200, entry ? 'Entrada liberada: veiculo contabilizado' : 'Saida liberada: veiculo descontado');
   }
 
   const commands = {
@@ -172,7 +182,6 @@ export function createSimulator() {
     'parking/occupied'(args) {
       const v = String(args.value ?? '');
       if (!/^\d{1,4}$/.test(v)) return R(false, 400, "Parametro 'value' deve ser um numero inteiro >= 0");
-      if (+v > CFG.capacity) return R(false, 400, 'Ocupacao acima da capacidade');
       g.occupied = +v; log('Operador ajustou a ocupacao'); return R(true, 200, 'Ocupacao ajustada');
     },
     // ---- controles do "mundo" (existem so no simulador) ----
@@ -184,14 +193,14 @@ export function createSimulator() {
   };
 
   function status() {
-    const free = CFG.capacity - g.occupied;
+    const free = Math.max(0, CFG.capacity - g.occupied);
     return {
       state: g.state, mode: g.mode, stateAgeMs: now() - g.since, uptimeMs: now(),
       fault: { code: g.fault, message: FAULT_MSG[g.fault] },
       sensors: { arrival: F.arrival.stable, obstacle: F.obstacle.stable, limit: F.limit.stable },
       servo: { angle: +g.angle.toFixed(1), enabled: g.servoEnabled },
       leds: ledState(),
-      parking: { capacity: CFG.capacity, occupied: g.occupied, free, auth: g.auth, entries: g.m.entries, exits: g.m.exits, deniedFull: g.m.deniedFull },
+      parking: { capacity: CFG.capacity, occupied: g.occupied, free, auth: g.auth, authCounted: g.authCounted, entries: g.m.entries, exits: g.m.exits, deniedFull: g.m.deniedFull },
       wifi: { ssid: 'Cancela-ESP32', stations: 1, apUp: true },
       faultSim: { enabled: true, limitMasked: world.limitMasked },
       simulator: true,

@@ -1,21 +1,23 @@
 import { Car } from 'lucide-react';
 import { cn } from '@/lib/cn';
 
-interface Props { capacity: number; occupied: number; pending?: 'ENTRADA' | 'SAIDA' | 'NENHUMA' }
+interface Props { capacity: number; occupied: number; pending?: 'ENTRADA' | 'SAIDA' | 'NENHUMA'; counted?: boolean }
 
 /** Mapa das vagas. As primeiras `occupied` aparecem ocupadas (a placa só conta, não sabe qual vaga). */
-export function ParkingLot({ capacity, occupied, pending = 'NENHUMA' }: Props) {
+export function ParkingLot({ capacity, occupied, pending = 'NENHUMA', counted = false }: Props) {
+  const parked = Math.min(occupied, capacity);
   return (
+    <>
     <div
       className="grid gap-3"
       style={{ gridTemplateColumns: `repeat(auto-fit, minmax(84px, 1fr))` }}
       role="list"
-      aria-label={`${occupied} de ${capacity} vagas ocupadas`}
+      aria-label={`${parked} de ${capacity} vagas ocupadas`}
     >
       {Array.from({ length: capacity }, (_, i) => {
         const busy = i < occupied;
-        const next = pending === 'ENTRADA' && i === occupied;       // vaga que seria ocupada
-        const leaving = pending === 'SAIDA' && i === occupied - 1;  // vaga que seria liberada
+        const next = pending === 'ENTRADA' && i === occupied - (counted ? 1 : 0);
+        const leaving = pending === 'SAIDA' && i === occupied - (counted ? 0 : 1);
         return (
           <div
             key={i}
@@ -29,10 +31,12 @@ export function ParkingLot({ capacity, occupied, pending = 'NENHUMA' }: Props) {
           >
             <span className="absolute left-2 top-1.5 text-[11px] font-bold opacity-70">V{String(i + 1).padStart(2, '0')}</span>
             {busy ? <Car className="size-9" aria-hidden /> : <span className="text-xs font-semibold uppercase tracking-wide">Livre</span>}
-            {(next || leaving) && <span className="absolute bottom-1.5 text-[10px] font-bold text-amber-600 dark:text-amber-300">{next ? 'reservada' : 'saindo'}</span>}
+            {(next || leaving) && <span className="absolute bottom-1.5 text-[10px] font-bold text-amber-600 dark:text-amber-300">{next ? (counted ? 'ocupada' : 'reservada') : (counted ? 'liberada' : 'saindo')}</span>}
           </div>
         );
       })}
     </div>
+    {occupied > capacity && <p className="mt-3 text-sm text-amber-700 dark:text-amber-300">{occupied} veículos no local para {capacity} vagas: {occupied - capacity} sem vaga disponível.</p>}
+    </>
   );
 }
